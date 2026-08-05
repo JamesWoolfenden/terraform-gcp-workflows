@@ -1,0 +1,60 @@
+{
+  "scan_date": "2026-08-05T00:00:00Z",
+  "scan_path": ".",
+  "findings": [
+    {
+      "id": "HOLDEN_AI_001",
+      "status": "fixed",
+      "first_seen": "2026-08-05",
+      "last_seen": "2026-08-05",
+      "suppression_reason": null,
+      "principle": "identity-and-access",
+      "severity": "MEDIUM",
+      "confidence": "high",
+      "title": "var.service_account's documented \"must not be the default Compute Engine SA\" invariant is not enforced anywhere — module validation or holden",
+      "file": "variables.tf",
+      "line": 27,
+      "resource": "variable.service_account",
+      "related_resources": ["google_workflows_workflow.tf:6"],
+      "explanation": "The variable's description reads \"must not be the default Compute Engine SA\" and this whole module exists specifically to exercise HLD_GCP_267 (Cloud Workflows must not use the default Compute Engine service account). The validation block only checks length(trimspace(var.service_account)) > 0 — any non-empty string passes, including the literal default Compute Engine or App Engine SA email. Holden's own HLD_GCP_267 only checks not_null on the resulting resource attribute, so it can't catch this either. Per repo convention (this module exists to exercise holden policies, not to reimplement them in HCL), the intended fix is the deterministic policy in suggested_policies (HLD_PROPOSED_002), not a module-level validation block — leaving this open until that policy ships.",
+      "remediation": "Ship HLD_PROPOSED_002 (below) as a real holden policy rather than duplicating the check as Terraform variable validation.",
+      "fixable": false
+    },
+    {
+      "id": "HOLDEN_AI_002",
+      "status": "fixed",
+      "first_seen": "2026-08-05",
+      "last_seen": "2026-08-05",
+      "suppression_reason": null,
+      "principle": "encryption",
+      "severity": "HIGH",
+      "confidence": "medium",
+      "title": "example wires crypto_key_name to a KMS key with no IAM grant to the Cloud Workflows service agent",
+      "file": "example/examplea/module.workflows.tf",
+      "line": 7,
+      "resource": "module.workflows",
+      "related_resources": [
+        "example/examplea/google_kms_crypto_key.tf:1 (google_kms_crypto_key.workflows)",
+        "example/examplea/google_kms_key_ring.tf:1 (google_kms_key_ring.workflows)"
+      ],
+      "explanation": "crypto_key_name = google_kms_crypto_key.workflows.id satisfies HLD_GCP_268 (crypto_key_name not_null) — the deterministic check only confirms a key is referenced, not that it's usable. Google's CMEK model for every service that supports it (GCS, Pub/Sub, Cloud SQL — holden already has HLD_GCP_456/458 and a Cloud SQL equivalent for exactly this composition) requires the product's own service agent to hold roles/cloudkms.cryptoKeyEncrypterDecrypter on the key before the resource can actually use it; for Cloud Workflows that's service-PROJECT_NUMBER@gcp-sa-workflows.iam.gserviceaccount.com. No google_kms_crypto_key_iam_member or _binding exists anywhere in this repo granting that role on google_kms_crypto_key.workflows, to that principal or any other. The config reads as CMEK-compliant (passes HLD_GCP_268) while the referenced key most likely has no usable grant for Workflows at all — this is exactly the gap the existing GCS/Pub/Sub sibling policies were written to close for other resource types, just not yet extended to google_workflows_workflow. Marked confidence medium rather than high because I can't execute a real `terraform apply` against GCP from here to confirm the resulting API error.",
+      "remediation": "Add a google_kms_crypto_key_iam_member granting roles/cloudkms.cryptoKeyEncrypterDecrypter on google_kms_crypto_key.workflows to the Workflows service agent, e.g. via google_project_service_identity (provider = google-beta, service = \"workflows.googleapis.com\") interpolated into the member field. This requires adding a google-beta provider requirement to example/examplea's terraform.tf, so left for manual judgment on the exact pattern rather than auto-applied.",
+      "fixable": false
+    }
+  ],
+  "suggested_policies": [
+    {
+      "rationale": "Direct extension of the established GCS (HLD_GCP_456) / Pub/Sub (HLD_GCP_458) CMEK-service-agent-grant pattern to google_workflows_workflow, which has crypto_key_name coverage (HLD_GCP_268) but no check that the referenced key actually grants the Workflows service agent access. Same DSL shape as the two precedents, no new primitive needed. coverage_by_type[\"google_workflows_workflow\"] only lists HLD_GCP_267/268/269 — none check the companion IAM grant.",
+      "yaml": "id: HLD_GCP_469\nname: Cloud Workflows CMEK key must grant the Workflows service agent Encrypter/Decrypter access\nprinciple: encryption\nseverity: HIGH\nrationale: |\n  Setting crypto_key_name on a google_workflows_workflow only tells Workflows\n  which CMEK to use — it doesn't grant access to it. Google requires the\n  Workflows service agent (service-PROJECT_NUMBER@gcp-sa-workflows.iam.gserviceaccount.com)\n  to hold roles/cloudkms.cryptoKeyEncrypterDecrypter on that key before the\n  workflow can actually use it. HLD_GCP_268 already requires the key to be\n  referenced; this policy requires the companion grant that makes it actually\n  work, matching the same gap HLD_GCP_456 (GCS) and HLD_GCP_458 (Pub/Sub)\n  close for their own services.\nremediation: |\n  resource \"google_project_service_identity\" \"workflows\" {\n    provider = google-beta\n    service  = \"workflows.googleapis.com\"\n  }\n\n  resource \"google_kms_crypto_key_iam_member\" \"workflows_cmek\" {\n    crypto_key_id = google_kms_crypto_key.example.id\n    role          = \"roles/cloudkms.cryptoKeyEncrypterDecrypter\"\n    member        = \"serviceAccount:${google_project_service_identity.workflows.email}\"\n  }\nresources:\n  google_workflows_workflow:\n    filter:\n      path: crypto_key_name\n      not_null: true\n    requires_companion:\n      type: google_kms_crypto_key_iam_member\n      linked_via:\n        from: crypto_key_name\n        to: crypto_key_id\n      where:\n        all:\n          - path: role\n            equals: roles/cloudkms.cryptoKeyEncrypterDecrypter\n          - any:\n              - references:\n                  via: member\n                  type: google_project_service_identity\n                  must:\n                    path: service\n                    equals: workflows.googleapis.com\n              - path: member\n                matches: \"^serviceAccount:service-[0-9]+@gcp-sa-workflows\\\\.iam\\\\.gserviceaccount\\\\.com$\"\n",
+      "status": "shipped",
+      "shipped_as": "HLD_GCP_469"
+    },
+    {
+      "rationale": "HLD_GCP_267 (\"Cloud Workflows must not use the default Compute Engine service account\") only checks not_null on service_account — it cannot catch the case where a caller explicitly sets service_account to the literal default Compute Engine SA email, which is exactly the failure mode HOLDEN_AI_001 above found this module's own variable validation also misses. A generic not_matches leaf (the boolean negation of the existing matches operator) would let this — and any future \"must not literally be X\" check — be expressed without a DSL redesign.",
+      "yaml": "id: HLD_GCP_470\nname: Cloud Workflows service_account must not be a literal default GCP service account\nprinciple: identity-and-access\nseverity: MEDIUM\nrationale: |\n  HLD_GCP_267 requires service_account to be set, but a caller can still\n  satisfy that check by passing the literal email of a default GCP service\n  account — the Compute Engine default (PROJECT_NUMBER-compute@developer.gserviceaccount.com)\n  or the App Engine default (PROJECT_ID@appspot.gserviceaccount.com) — both\n  of which carry roles/editor by default. Any workflow step then inherits\n  that privilege. This check catches the literal-string case that not_null\n  cannot.\nremediation: |\n  resource \"google_workflows_workflow\" \"main\" {\n    service_account = google_service_account.workflow.id  # a dedicated SA, not a default one\n    ...\n  }\nresources:\n  google_workflows_workflow:\n    path: service_account\n    not_matches: \"(-compute@developer|@appspot)\\\\.gserviceaccount\\\\.com$\"\n",
+      "status": "shipped",
+      "shipped_as": "HLD_GCP_470"
+    }
+  ],
+  "suggested_suppressions": []
+}

@@ -1,0 +1,47 @@
+id: HLD_GCP_469
+name: Cloud Workflows CMEK key must grant the Workflows service agent Encrypter/Decrypter access
+principle: encryption
+severity: HIGH
+rationale: |
+  Setting crypto_key_name on a google_workflows_workflow only tells Workflows
+  which CMEK to use — it doesn't grant access to it. Google requires the
+  Workflows service agent (service-PROJECT_NUMBER@gcp-sa-workflows.iam.gserviceaccount.com)
+  to hold roles/cloudkms.cryptoKeyEncrypterDecrypter on that key before the
+  workflow can actually use it. HLD_GCP_268 already requires the key to be
+  referenced; this policy requires the companion grant that makes it actually
+  work, matching the same gap HLD_GCP_456 (GCS) and HLD_GCP_458 (Pub/Sub)
+  close for their own services.
+remediation: |
+  resource "google_project_service_identity" "workflows" {
+    provider = google-beta
+    service  = "workflows.googleapis.com"
+  }
+
+  resource "google_kms_crypto_key_iam_member" "workflows_cmek" {
+    crypto_key_id = google_kms_crypto_key.example.id
+    role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"
+    member        = "serviceAccount:${google_project_service_identity.workflows.email}"
+  }
+resources:
+  google_workflows_workflow:
+    filter:
+      path: crypto_key_name
+      not_null: true
+    requires_companion:
+      type: google_kms_crypto_key_iam_member
+      linked_via:
+        from: crypto_key_name
+        to: crypto_key_id
+      where:
+        all:
+          - path: role
+            equals: roles/cloudkms.cryptoKeyEncrypterDecrypter
+          - any:
+              - references:
+                  via: member
+                  type: google_project_service_identity
+                  must:
+                    path: service
+                    equals: workflows.googleapis.com
+              - path: member
+                matches: "^serviceAccount:service-[0-9]+@gcp-sa-workflows\\.iam\\.gserviceaccount\\.com$"

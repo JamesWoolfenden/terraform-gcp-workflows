@@ -5,6 +5,10 @@ terraform {
       source  = "hashicorp/google"
       version = "7.31.0"
     }
+    google-beta = {
+      source  = "hashicorp/google-beta"
+      version = "7.31.0"
+    }
   }
-  required_version = ">= 1.5.0"
+  required_version = ">= 1.9.0" # cross-variable validation (var.region referenced from var.crypto_key_name's validation) requires 1.9+
 }

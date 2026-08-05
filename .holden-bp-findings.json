@@ -1,0 +1,67 @@
+{
+  "scan_date": "2026-08-04T00:00:00Z",
+  "scan_path": ".",
+  "findings": [
+    {
+      "id": "HOLDEN_BP_001",
+      "status": "fixed",
+      "first_seen": "2026-08-04",
+      "last_seen": "2026-08-04",
+      "principle": "cost",
+      "severity": "LOW",
+      "confidence": "high",
+      "title": "call_log_level is hardcoded to LOG_ALL_CALLS with no consumer override",
+      "file": "google_workflows_workflow.tf",
+      "line": 7,
+      "resource": "google_workflows_workflow.main",
+      "explanation": "LOG_ALL_CALLS writes one Cloud Logging entry per step invocation, for every execution. That's the right default (it's also what HLD_GCP_269 requires \u00e2\u20ac\u201d anything other than LOG_ALL_CALLS or LOG_ERRORS_ONLY fails the policy), but it's baked in as a literal rather than exposed as a variable. A workflow that runs frequently or has many steps per execution has no way to dial down to LOG_ERRORS_ONLY (still holden-compliant) without forking the module, so log volume/cost scales with usage with no lever to pull.",
+      "remediation": "Add a call_log_level variable constrained to the two holden-compliant values (LOG_ALL_CALLS, LOG_ERRORS_ONLY) defaulting to LOG_ALL_CALLS, and reference it from the resource instead of the literal.",
+      "fixable": true,
+      "fix": "variable \"call_log_level\" {\n  type        = string\n  description = \"Level of call logging to apply to the workflow (LOG_ALL_CALLS or LOG_ERRORS_ONLY; LOG_NONE is disallowed by HLD_GCP_269)\"\n  default     = \"LOG_ALL_CALLS\"\n\n  validation {\n    condition     = contains([\"LOG_ALL_CALLS\", \"LOG_ERRORS_ONLY\"], var.call_log_level)\n    error_message = \"var.call_log_level must be one of LOG_ALL_CALLS or LOG_ERRORS_ONLY\"\n  }\n}\n"
+    },
+    {
+      "id": "HOLDEN_BP_002",
+      "status": "fixed",
+      "first_seen": "2026-08-04",
+      "last_seen": "2026-08-04",
+      "principle": "maintainability",
+      "severity": "INFO",
+      "confidence": "high",
+      "title": "Module exposes no labels variable",
+      "file": "variables.tf",
+      "line": 45,
+      "resource": "google_workflows_workflow.main",
+      "explanation": "google_workflows_workflow supports a labels attribute but the module never surfaces it. Callers have no way to tag individual workflows by team, environment, or cost center \u00e2\u20ac\u201d provider-level default_labels (set in the example's provider block) apply the same fixed set to every resource in the project, not per-workflow.",
+      "remediation": "Add an optional labels variable (default {}) and pass it through to the resource.",
+      "fixable": true,
+      "fix": "variable \"labels\" {\n  type        = map(string)\n  description = \"Labels to apply to the workflow, for cost allocation and ownership tracking\"\n  default     = {}\n}\n"
+    },
+    {
+      "id": "HOLDEN_BP_003",
+      "status": "fixed",
+      "first_seen": "2026-08-04",
+      "last_seen": "2026-08-04",
+      "principle": "maintainability",
+      "severity": "INFO",
+      "confidence": "high",
+      "title": "Module exposes no description variable",
+      "file": "variables.tf",
+      "line": 45,
+      "resource": "google_workflows_workflow.main",
+      "explanation": "google_workflows_workflow supports a description attribute but the module never surfaces it, so every workflow deployed via this module shows up undocumented in the GCP console \u00e2\u20ac\u201d harder to identify at a glance when a project has more than one.",
+      "remediation": "Add an optional description variable (default null) and pass it through to the resource.",
+      "fixable": true,
+      "fix": "variable \"description\" {\n  type        = string\n  description = \"Human-readable description of what the workflow does\"\n  default     = null\n}\n"
+    }
+  ],
+  "suggested_policies": [
+    {
+      "rationale": "labels is a plain resource attribute on google_workflows_workflow \u00e2\u20ac\u201d checking it's set is a deterministic, unambiguous, resource-type-general check with no existing holden coverage (the three existing gcp/workflows policies cover call_log_level, crypto_key_name, and service_account only).",
+      "yaml": "id: HLD_GCP_467\nname: Cloud Workflows should be labeled for cost allocation and ownership tracking\nprinciple: maintainability\nseverity: INFO\nrationale: |\n  Without labels, a Workflow cannot be attributed to a team, environment, or\n  cost center in billing exports or console filtering. This is invisible in\n  isolation but compounds as the number of workflows in a project grows.\nremediation: |\n  resource \"google_workflows_workflow\" \"main\" {\n    labels = {\n      team        = \"platform\"\n      environment = \"prod\"\n    }\n    ...\n  }\nresources:\n  google_workflows_workflow:\n    path: labels\n    not_null: true\n"
+    },
+    {
+      "rationale": "description is likewise a plain, always-present-or-absent resource attribute on google_workflows_workflow \u00e2\u20ac\u201d same deterministic shape as the labels check above, no existing holden coverage.",
+      "yaml": "id: HLD_GCP_468\nname: Cloud Workflows should have a description\nprinciple: maintainability\nseverity: INFO\nrationale: |\n  Without a description, a Workflow is unidentifiable in the console beyond\n  its name. In a project with several workflows this makes it harder for an\n  operator (especially during an incident) to know what a given workflow is\n  for without opening its source_contents.\nremediation: |\n  resource \"google_workflows_workflow\" \"main\" {\n    description = \"Processes inbound order events and triggers fulfillment\"\n    ...\n  }\nresources:\n  google_workflows_workflow:\n    path: description\n    not_null: true\n"
+    }
+  ]
+}
