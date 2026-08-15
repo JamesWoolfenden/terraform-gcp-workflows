@@ -30,7 +30,7 @@ variable "source_contents" {
 }
 
 variable "service_account" {
-  type = string
+  type        = string
   description = "The google_service_account resource the workflow executes as; must not be the default Compute Engine SA"
 
   validation {
@@ -57,7 +57,6 @@ variable "crypto_key_name" {
 variable "description" {
   type        = string
   description = "Human-readable description of what the workflow does"
-  default     = null
 
   validation {
     condition     = var.description == null || length(trimspace(var.description)) > 0

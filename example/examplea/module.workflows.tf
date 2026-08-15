@@ -3,7 +3,8 @@
 module "workflows" {
   source          = "../../"
   name            = "example-workflow"
-  region          = "europe-west2"
+  region          = local.region
+  description     = "Example workflow that fetches the current weather for a given city"
   service_account = google_service_account.workflow.id
   crypto_key_name = google_kms_crypto_key.workflows.id
   source_contents = <<-EOT
